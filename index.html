@@ -423,6 +423,7 @@
         <button class="rtl-tab" data-sub="rtl-interns">Interns</button>
         <button class="rtl-tab" data-sub="rtl-stint-templates">Stint Tasks</button>
         <button class="rtl-tab" data-sub="rtl-report">Closing Report</button>
+        <button class="rtl-tab" data-sub="rtl-scoring">Scoring Guide</button>
         <button class="rtl-tab" data-sub="rtl-activity">Activity Log</button>
       </div>
 
@@ -483,7 +484,7 @@
         <section><h3>Buddy Performance <span class="helptext" style="display:inline;">(across all batches — only buddies currently guiding at least one intern)</span></h3>
           <label style="max-width:280px;">Filter by Region</label>
           <select id="rtl-buddy-region-filter" style="max-width:280px;"></select>
-          <div class="card" style="padding:0;margin-top:12px;"><table><thead><tr><th>Buddy</th><th>Region</th><th>Interns Guided</th><th>Avg Intern Completion</th><th>Buddy Effectiveness (feedback received)</th><th>Buddy's Avg Rating Given</th></tr></thead><tbody id="rtl-buddy-perf-table"></tbody></table></div>
+          <div class="card" style="padding:0;margin-top:12px;overflow:auto;"><table><thead><tr><th>Buddy</th><th>Region</th><th>Interns Guided</th><th>Avg Intern Completion</th><th>Effectiveness Score</th><th>Avg Days to Verify</th><th>Tasks Verified</th><th>Avg Days to 1st Task</th><th>Verified Conversions</th><th>Avg Rating Given</th><th>Breakdown</th></tr></thead><tbody id="rtl-buddy-perf-table"></tbody></table></div>
         </section>
       </div>
 
@@ -548,6 +549,10 @@
         </div>
       </div>
 
+      <div class="subview" id="rtl-scoring">
+        <div class="card" id="scoring-guide-body"></div>
+      </div>
+
       <div class="subview" id="rtl-activity">
         <div class="card">
           <h3 style="margin-top:0;">RTL Activity Log <span class="helptext" style="display:inline;">(every batch, buddy, intern and task-template change, recorded against the RTL who made it)</span></h3>
@@ -604,7 +609,7 @@
       <section><h3>Buddy Performance <span class="helptext" style="display:inline;">(only buddies currently guiding at least one intern)</span></h3>
         <label style="max-width:280px;">Filter by Region</label>
         <select id="head-buddy-region-filter" style="max-width:280px;"></select>
-        <div class="card" style="padding:0;margin-top:12px;"><table><thead><tr><th>Buddy</th><th>Region</th><th>Interns Guided</th><th>Avg Intern Completion</th><th>Buddy Effectiveness (feedback received)</th><th>Buddy's Avg Rating Given</th></tr></thead><tbody id="head-buddy-table"></tbody></table></div>
+        <div class="card" style="padding:0;margin-top:12px;overflow:auto;"><table><thead><tr><th>Buddy</th><th>Region</th><th>Interns Guided</th><th>Avg Intern Completion</th><th>Effectiveness Score</th><th>Avg Days to Verify</th><th>Tasks Verified</th><th>Avg Days to 1st Task</th><th>Verified Conversions</th><th>Avg Rating Given</th></tr></thead><tbody id="head-buddy-table"></tbody></table></div>
       </section>
     </div>
 
@@ -957,6 +962,95 @@ function fbBuddyAvgFromIntern(intern){
   const vals = [...Object.values(intern.fbBuddy.qual), ...Object.values(intern.fbBuddy.quant)].filter(v=>v!==null);
   return vals.length ? vals.reduce((a,c)=>a+c,0)/vals.length : null;
 }
+/* ================= BUDDY FEEDBACK (intern -> Buddy): objective questionnaire ================= */
+const FB2_SCALE6 = [{label:'0–1',pts:0},{label:'2',pts:1},{label:'3',pts:2},{label:'4',pts:3},{label:'5',pts:4},{label:'All 6',pts:5}];
+const FB2_DIMS = [
+  {key:'presence', label:'Presence', weight:15},
+  {key:'guidance', label:'Structured guidance', weight:15},
+  {key:'handson', label:'Hands-on exposure', weight:20},
+  {key:'feedback', label:'Feedback and gap closure', weight:20},
+  {key:'outcome', label:'Learning outcome', weight:25},
+  {key:'verification', label:'Verification diligence', weight:5}
+];
+const FB2_QUESTIONS = [
+  {id:1, dim:'presence', text:'On what share of your OJT days did your Buddy spend time with you (field or office)?', options:[{label:'Under 25%',pts:0},{label:'25–50%',pts:2},{label:'50–75%',pts:3},{label:'75–90%',pts:4},{label:'Over 90%',pts:5}]},
+  {id:2, dim:'presence', text:'When you asked your Buddy a work question, how often did you get a usable answer the same working day?', options:[{label:'Under half the time',pts:1},{label:'About half the time',pts:2},{label:'Most of the time',pts:4},{label:'Every time',pts:5},{label:'I never needed to ask',pts:null}]},
+  {id:3, dim:'presence', text:'How many times did your Buddy cancel or postpone a planned field day or session without telling you?', options:[{label:'3 or more',pts:0},{label:'2',pts:2},{label:'1',pts:3},{label:'None',pts:5}]},
+  {id:4, dim:'guidance', text:'For how many of the 6 OJT activities did your Buddy explain the task, and what "good" looks like, before you began?', options:FB2_SCALE6},
+  {id:5, dim:'guidance', text:'How many sit-down learning or review sessions did your Buddy hold with you?', options:[{label:'None',pts:0},{label:'1',pts:3},{label:'2',pts:4},{label:'3 or more',pts:5}]},
+  {id:6, dim:'handson', text:'How many dealer, contractor or painter visits did you lead yourself, not just observe?', options:[{label:'None',pts:0},{label:'1–2',pts:2},{label:'3–4',pts:3},{label:'5–6',pts:4},{label:'7 or more',pts:5}]},
+  {id:7, dim:'handson', text:'How many joint field visits did you make with your Buddy?', options:[{label:'None',pts:0},{label:'1',pts:3},{label:'2',pts:4},{label:'3 or more',pts:5}]},
+  {id:8, dim:'handson', text:'For how many of the 6 OJT activities did you do the task yourself rather than only watch?', options:FB2_SCALE6},
+  {id:9, dim:'feedback', text:'How many times did your Buddy give you specific feedback (what was good, what to fix) within 2 days of an activity?', options:[{label:'None',pts:0},{label:'1',pts:2},{label:'2–3',pts:3},{label:'4–5',pts:4},{label:'6 or more',pts:5}]},
+  {id:10, dim:'feedback', text:'Did your Buddy spot a gap in your learning and later check that you had closed it?', options:[{label:'No',pts:0},{label:'Spotted it, never followed up',pts:1},{label:'Yes, once',pts:3},{label:'Yes, more than once',pts:5}]},
+  {id:11, dim:'outcome', text:'In how many of the 6 OJT areas can you now work independently, without help?', options:FB2_SCALE6},
+  {id:12, dim:'outcome', text:'Did your Buddy help you plan your Individual Stint Tasks (for example, which counters or contractors to approach)?', options:[{label:'None',pts:0},{label:'Some',pts:3},{label:'All',pts:5}]},
+  {id:13, dim:'verification', text:'Before verifying a task you reported as completed, how often did your Buddy check it (asked you, called the dealer, or visited)?', options:[{label:'Never',pts:0},{label:'Rarely',pts:1},{label:'Mostly',pts:4},{label:'Always',pts:5}]}
+];
+const FB2_CONDUCT = {text:'Was your Buddy respectful and professional throughout?', options:['Yes','No']};
+const FB2_VALIDITY = {text:"Would you want this Buddy to guide next batch's intern?", options:['Yes','Not sure','No']};
+
+function getFb2(intern){
+  if(!intern.fbBuddy2) intern.fbBuddy2 = {answers:{}, conduct:null, validity:null, submitted:false, submittedOn:null};
+  return intern.fbBuddy2;
+}
+/* One intern's survey result: each dimension = average of its counted answers / 5 x its weight; total = sum (0-100). */
+function fb2InternScore(intern){
+  const fb = intern.fbBuddy2;
+  if(!fb || !fb.submitted) return null;
+  const dims = {}; let total = 0;
+  FB2_DIMS.forEach(d=>{
+    const pts = FB2_QUESTIONS.filter(q=>q.dim===d.key).map(q=>{ const a = fb.answers[q.id]; return (a==null || !q.options[a]) ? null : q.options[a].pts; }).filter(x=>x!=null);
+    const sc = pts.length ? (pts.reduce((x,y)=>x+y,0)/pts.length)/5*d.weight : null;
+    dims[d.key] = sc; if(sc!=null) total += sc;
+  });
+  return {total, dims, conduct: fb.conduct, validity: fb.validity};
+}
+const fb2Band = s => s>=85 ? 'Strong' : s>=70 ? 'Effective' : s>=55 ? 'Needs support' : 'Review';
+const fb2BandClass = b => ({'Strong':'s-completed','Effective':'s-progress','Needs support':'s-pending','Review':'s-delayed'}[b] || 's-pending');
+/* A Buddy's result = the average of the results from their interns who have submitted */
+function buddyEffectiveness(list){
+  const rs = list.map(fb2InternScore).filter(Boolean);
+  if(!rs.length) return null;
+  const avg = arr => arr.reduce((a,b)=>a+b,0)/arr.length;
+  const score = avg(rs.map(r=>r.total));
+  const dims = {}; FB2_DIMS.forEach(d=>{ const v = rs.map(r=>r.dims[d.key]).filter(x=>x!=null); dims[d.key] = v.length ? avg(v) : null; });
+  return {score, band: fb2Band(score), n: rs.length, dims,
+    conductFlags: rs.filter(r=>r.conduct==='No').length,
+    validity: {Yes: rs.filter(r=>r.validity==='Yes').length, 'Not sure': rs.filter(r=>r.validity==='Not sure').length, No: rs.filter(r=>r.validity==='No').length}};
+}
+/* progress shown in the bars: average of OJT line-item completion and individual-task completion (computed live) */
+function internCompletion(i){ return Math.round((ojtCompletionPct(i) + stintCompletionPct(i)) / 2); }
+
+/* What RTL / GM / TCH see for the intern's Buddy feedback. GM and TCH: total and band only. RTL: everything. */
+function buddyFeedbackModalHtml(intern){
+  const r = fb2InternScore(intern);
+  const rtl = isRtlUser();
+  if(!rtl) return r ? `<div class="mini-row"><span>Buddy feedback score</span><b>${Math.round(r.total)}/100 · ${fb2Band(r.total)}</b></div>` : `<div class="empty">-</div>`;
+  let html = '';
+  if(r){
+    const fb = intern.fbBuddy2;
+    const r1 = v => v==null ? '-' : (Math.round(v*10)/10);
+    html += `<div class="mini-row"><span><b>Total score</b></span><b>${Math.round(r.total)}/100 · ${fb2Band(r.total)}</b></div>`;
+    html += FB2_DIMS.map(d=>`<div class="mini-row"><span>${d.label}</span><b>${r1(r.dims[d.key])} / ${d.weight}</b></div>`).join('');
+    html += `<div class="helptext" style="margin:10px 0 4px;"><b>Answers</b></div>`;
+    html += FB2_QUESTIONS.map(q=>{
+      const a = fb.answers[q.id]; const o = a!=null ? q.options[a] : null;
+      return `<div class="mini-row"><span>${q.id}. ${escHtml(q.text)}</span><b>${o ? escHtml(o.label) + (o.pts==null ? ' (not counted)' : ` (${o.pts} pts)`) : '-'}</b></div>`;
+    }).join('');
+    html += `<div class="mini-row"><span>${FB2_CONDUCT.text}</span><b style="${r.conduct==='No'?'color:#B24A3C;':''}">${r.conduct||'-'}${r.conduct==='No'?' — flagged':''}</b></div>`;
+    html += `<div class="mini-row"><span>${FB2_VALIDITY.text}</span><b>${r.validity||'-'}</b></div>`;
+  }else{
+    html += `<div class="empty">-</div>`;
+  }
+  if(intern.fbBuddy && intern.fbBuddy.submitted){
+    html += `<div class="helptext" style="margin:14px 0 4px;"><b>Old format (earlier questions — not part of the new score)</b></div>` +
+      FB_BUDDY_QUAL.map((q,i)=>`<div class="mini-row"><span>${q}</span><b>${intern.fbBuddy.qual[i] ?? '-'}/5</b></div>`).join('') +
+      FB_BUDDY_QUANT.map((q,i)=>`<div class="mini-row"><span>${q.text}</span><b>${intern.fbBuddy.quant[i] ?? '-'} pts</b></div>`).join('');
+  }
+  return html;
+}
+
 /* Blended score: cumulative (averaged) across OJT completion %, MARC Assessment score,
    GEN AI score, Buddy's rating of the intern (converted to %), and Individual Stint completion %.
    Expressed as a single 0-100 percentage. Components not yet available are skipped, not zeroed. */
@@ -2194,15 +2288,18 @@ function renderFeedback(intern, closed){
       `<button class="btn" id="submit-fb-rtl" ${closed?'disabled':''}>Submit RTL Feedback</button>`;
   }
   const buddyEl = document.getElementById('fb-buddy');
-  if(intern.fbBuddy.submitted){
+  const fb2 = getFb2(intern);
+  if(fb2.submitted){
     buddyEl.innerHTML = `<div class="fb-locked">Thanks — your Buddy feedback has been submitted.</div>`;
   }else{
-    let html = FB_BUDDY_QUAL.map((q,i)=>qcard(q,i,'buddyq',intern.fbBuddy.qual[i])).join('');
-    html += FB_BUDDY_QUANT.map((q,i)=>{
-      const opts = q.options.map(o=>`<option value="${o.v}" ${intern.fbBuddy.quant[i]===o.v?'selected':''}>${o.l} (${o.v} pts)</option>`).join('');
-      return `<div class="qcard"><div class="qtext">${q.text}</div><select data-quant-idx="${i}" ${closed?'disabled':''}><option value="">Select…</option>${opts}</select></div>`;
-    }).join('');
-    html += `<button class="btn" id="submit-fb-buddy" ${closed?'disabled':''}>Submit Buddy Feedback</button>`;
+    const radios = (name, options, selected, dataAttr) => options.map((label,k)=>
+      `<label style="display:inline-flex;align-items:center;gap:6px;margin:4px 16px 4px 0;font-weight:500;font-size:13px;"><input type="radio" style="width:auto;margin:0;" name="${name}" ${dataAttr} value="${k}" ${selected===k?'checked':''} ${closed?'disabled':''}> ${escHtml(label)}</label>`).join('');
+    let html = `<p class="helptext" style="margin-top:0;">Please answer for your whole OJT. You can submit only once.</p>`;
+    html += FB2_QUESTIONS.map(q=>`<div class="qcard"><div class="qtext">${q.id}. ${escHtml(q.text)}</div><div>${radios('fb2-q'+q.id, q.options.map(o=>o.label), fb2.answers[q.id], `data-q="${q.id}"`)}</div></div>`).join('');
+    const ci = FB2_CONDUCT.options.indexOf(fb2.conduct), vi = FB2_VALIDITY.options.indexOf(fb2.validity);
+    html += `<div class="qcard"><div class="qtext">${FB2_CONDUCT.text}</div><div>${radios('fb2-conduct', FB2_CONDUCT.options, ci<0?null:ci, 'data-extra="conduct"')}</div></div>`;
+    html += `<div class="qcard"><div class="qtext">${escHtml(FB2_VALIDITY.text)}</div><div>${radios('fb2-validity', FB2_VALIDITY.options, vi<0?null:vi, 'data-extra="validity"')}</div></div>`;
+    html += `<div id="fb2-error" style="color:#B24A3C;font-size:12.5px;margin:8px 0;"></div><button class="btn" id="submit-fb-buddy" ${closed?'disabled':''}>Submit Buddy Feedback</button>`;
     buddyEl.innerHTML = html;
   }
 
@@ -2215,16 +2312,22 @@ function renderFeedback(intern, closed){
     intern.fbRtl.submitted = true; await saveInterns(); renderInternView(); showToast("RTL feedback submitted — thank you");
   });
 
-  document.querySelectorAll('#fb-buddy select[data-qual-idx]').forEach(sel=>{
-    sel.disabled = closed;
-    sel.addEventListener('change', ()=>{ intern.fbBuddy.qual[sel.dataset.qualIdx] = parseInt(sel.value)||null; });
-  });
-  document.querySelectorAll('#fb-buddy select[data-quant-idx]').forEach(sel=>{
-    sel.addEventListener('change', ()=>{ intern.fbBuddy.quant[sel.dataset.quantIdx] = parseInt(sel.value)||null; });
+  document.querySelectorAll('#fb-buddy input[type="radio"]').forEach(r=>{
+    r.addEventListener('change', ()=>{
+      const k = parseInt(r.value);
+      if(r.dataset.q) fb2.answers[r.dataset.q] = k;
+      else if(r.dataset.extra === 'conduct') fb2.conduct = FB2_CONDUCT.options[k];
+      else if(r.dataset.extra === 'validity') fb2.validity = FB2_VALIDITY.options[k];
+    });
   });
   const submitBuddyBtn = document.getElementById('submit-fb-buddy');
   if(submitBuddyBtn) submitBuddyBtn.addEventListener('click', async ()=>{
-    intern.fbBuddy.submitted = true; await saveInterns(); renderInternView(); showToast("Buddy feedback submitted — thank you");
+    const missing = FB2_QUESTIONS.filter(q=>fb2.answers[q.id]==null).length + (fb2.conduct?0:1) + (fb2.validity?0:1);
+    if(missing){ document.getElementById('fb2-error').textContent = `Please answer every question — ${missing} still to answer.`; return; }
+    fb2.submitted = true; fb2.submittedOn = localDateStr();
+    const ok = await saveInterns();
+    if(!ok){ fb2.submitted = false; fb2.submittedOn = null; return; }
+    renderInternView(); showToast("Buddy feedback submitted — thank you");
   });
 }
 function qcard(text, idx, group, value){
@@ -2260,7 +2363,7 @@ function renderBuddyView(){
 
   document.getElementById('buddy-intern-table').innerHTML = mine.map(i=>`
     <tr><td>${i.name}</td><td>${swatch(i.status)}</td>
-    <td><div class="bar"><div style="width:${i.completion}%;"></div></div></td><td>${i.subFunction}</td></tr>
+    <td><div class="bar"><div style="width:${internCompletion(i)}%;"></div></div></td><td>${i.subFunction}</td></tr>
   `).join('') || `<tr><td colspan="4" class="empty">No interns assigned yet.</td></tr>`;
 
   const picker = document.getElementById('buddy-intern-picker');
@@ -2385,6 +2488,7 @@ document.querySelectorAll('.rtl-tab').forEach(tab=>{
     document.querySelectorAll('#view-rtl .subview').forEach(v=>v.classList.remove('active'));
     document.getElementById(tab.dataset.sub).classList.add('active');
     if(tab.dataset.sub === 'rtl-activity') loadActivityLog();
+    if(tab.dataset.sub === 'rtl-scoring') renderScoringGuide();
   });
 });
 
@@ -2494,7 +2598,7 @@ function renderRtlInternTable(){
     const bfAvg = buddyFbAvg(i);
     const overall = overallBlendedScore(i);
     return `<tr><td><button class="link-btn" data-idx="${idx}">${i.name}</button></td><td>${i.empId}</td><td>${batch?batch.name:'—'}</td><td>${buddy?buddy.name:'—'}</td><td>${i.subFunction}</td><td>${swatch(i.status)}</td>
-    <td><div class="bar"><div style="width:${i.completion}%;"></div></div></td><td>${bfAvg!==null ? bfAvg.toFixed(1)+'/5' : '<span class="helptext">Pending</span>'}</td><td>${overall!==null ? '<b class="score-link" data-score-idx="'+idx+'">'+overall+'%</b>' : '<span class="helptext">Pending</span>'}</td>
+    <td><div class="bar"><div style="width:${internCompletion(i)}%;"></div></div></td><td>${bfAvg!==null ? bfAvg.toFixed(1)+'/5' : '-'}</td><td>${overall!==null ? '<b class="score-link" data-score-idx="'+idx+'">'+overall+'%</b>' : '-'}</td>
     <td><button class="btn ghost small edit-intern-btn" data-idx="${idx}">Edit</button></td></tr>`;
   }).join('') || `<tr><td colspan="10" class="empty">${q ? 'No interns match "'+q+'".' : 'No interns yet.'}</td></tr>`;
   document.querySelectorAll('#rtl-intern-table .link-btn').forEach(btn=>{
@@ -2536,8 +2640,8 @@ function renderBatchDrilldown(batchId, targetElId, zoneFilter){
         <div class="isc-bars">
           <div class="isc-bar-item">OJT ${j.ojtDone}/6<div class="bar"><div style="width:${j.ojtPct}%;"></div></div></div>
           <div class="isc-bar-item">Stint Tasks ${j.stintDone}/${j.stintTotal}<div class="bar"><div style="width:${j.stintPct}%;"></div></div></div>
-          <div class="isc-bar-item">Buddy Rating<div style="margin-top:4px;font-size:13px;font-weight:700;color:var(--navy-2);">${bfAvg!==null ? bfAvg.toFixed(1)+'/5' : 'Pending'}</div></div>
-          <div class="isc-bar-item">Overall Score<div class="${canSeeScoreLogic()?'score-link':''}" ${canSeeScoreLogic()?'data-score-idx="'+idx+'"':''} style="margin-top:4px;font-size:13px;font-weight:700;color:var(--gold);">${overall!==null ? overall+'%' : 'Pending'}</div></div>
+          <div class="isc-bar-item">Buddy Rating<div style="margin-top:4px;font-size:13px;font-weight:700;color:var(--navy-2);">${bfAvg!==null ? bfAvg.toFixed(1)+'/5' : '-'}</div></div>
+          <div class="isc-bar-item">Overall Score<div class="${canSeeScoreLogic()?'score-link':''}" ${canSeeScoreLogic()?'data-score-idx="'+idx+'"':''} style="margin-top:4px;font-size:13px;font-weight:700;color:var(--gold);">${overall!==null ? overall+'%' : '-'}</div></div>
         </div>
       </div>`;
     }).join('') : `<div class="empty">No interns in this batch yet.</div>`);
@@ -2557,16 +2661,13 @@ function openInternModal(idx){
   const stintTasks = getStintTasks(intern.subFunction);
 
   const fbRtlHtml = intern.fbRtl.submitted
-    ? FB_RTL_QUESTIONS.map((q,i)=>`<div class="mini-row"><span>${q}</span><b>${intern.fbRtl.qual[i] ?? '—'}/5</b></div>`).join('')
+    ? FB_RTL_QUESTIONS.map((q,i)=>`<div class="mini-row"><span>${q}</span><b>${intern.fbRtl.qual[i] ?? '-'}/5</b></div>`).join('')
     : `<div class="empty">Not submitted yet.</div>`;
-  const fbBuddyHtml = intern.fbBuddy.submitted
-    ? FB_BUDDY_QUAL.map((q,i)=>`<div class="mini-row"><span>${q}</span><b>${intern.fbBuddy.qual[i] ?? '—'}/5</b></div>`).join('') +
-      FB_BUDDY_QUANT.map((q,i)=>`<div class="mini-row"><span>${q.text}</span><b>${intern.fbBuddy.quant[i] ?? '—'} pts</b></div>`).join('')
-    : `<div class="empty">Not submitted yet.</div>`;
+  const fbBuddyHtml = buddyFeedbackModalHtml(intern);
   const bfOnIntern = intern.buddyFbOnIntern;
   const buddyRatingHtml = bfOnIntern.submitted
-    ? OJT_ACTIVITIES.map((a,i)=>`<div class="mini-row"><span>${a.title}</span><b>${bfOnIntern.ojt[i] ?? '—'}/5</b></div>`).join('') +
-      BUDDY_COMMON_PARAMS.map((p,i)=>`<div class="mini-row"><span>${p}</span><b>${bfOnIntern.common[i] ?? '—'}/5</b></div>`).join('')
+    ? OJT_ACTIVITIES.map((a,i)=>`<div class="mini-row"><span>${a.title}</span><b>${bfOnIntern.ojt[i] ?? '-'}/5</b></div>`).join('') +
+      BUDDY_COMMON_PARAMS.map((p,i)=>`<div class="mini-row"><span>${p}</span><b>${bfOnIntern.common[i] ?? '-'}/5</b></div>`).join('')
     : `<div class="empty">Buddy has not rated this intern yet.</div>`;
   const overall = overallBlendedScore(intern);
 
@@ -2577,12 +2678,12 @@ function openInternModal(idx){
       <div class="stat"><div class="num">${intern.buddyEmpId ? 'Yes' : (intern.buddyAssigned === 'Yes' ? 'Yes*' : 'No')}</div><div class="lbl">Buddy Assigned${!intern.buddyEmpId && intern.buddyAssigned==='Yes' ? ' (*self-reported, not yet set by RTL)' : ''}</div></div>
       <div class="stat"><div class="num">${ojtActivitiesDoneCount(intern)}/6</div><div class="lbl">OJT Activities Completed</div></div>
       <div class="stat"><div class="num">${Object.values(intern.stint).filter(v=>v.status==='Completed').length}/${Object.keys(intern.stint).length}</div><div class="lbl">Stint Tasks Completed</div></div>
-      <div class="stat ${canSeeScoreLogic()?'score-link':''}" ${canSeeScoreLogic()?'data-score-idx="'+idx+'"':''} style="border-color:var(--gold);${canSeeScoreLogic()?'cursor:pointer;':''}"><div class="num" style="color:var(--gold);">${overall!==null ? overall+'%' : '—'}</div><div class="lbl">Overall Blended Score${canSeeScoreLogic()?' (click for breakdown)':''}</div></div>
+      <div class="stat ${canSeeScoreLogic()?'score-link':''}" ${canSeeScoreLogic()?'data-score-idx="'+idx+'"':''} style="border-color:var(--gold);${canSeeScoreLogic()?'cursor:pointer;':''}"><div class="num" style="color:var(--gold);">${overall!==null ? overall+'%' : '-'}</div><div class="lbl">Overall Blended Score${canSeeScoreLogic()?' (click for breakdown)':''}</div></div>
     </div>
     ${intern.stintHighlights ? `<div class="highlight-box"><b>⭐ Overachievement / Highlights:</b> ${intern.stintHighlights}</div>` : ''}
     <div class="modal-section"><h4>MARC Assessment & GEN AI Scores</h4>
-      <div class="mini-row"><span>MARC Assessment Score</span><b>${intern.marcScore!==null?intern.marcScore+'%':'Not yet entered'}</b></div>
-      <div class="mini-row"><span>GEN AI Update Score</span><b>${intern.genAiScore!==null?intern.genAiScore+'%':'Not yet entered'}</b></div>
+      <div class="mini-row"><span>MARC Assessment Score</span><b>${intern.marcScore!==null?intern.marcScore+'%':'-'}</b></div>
+      <div class="mini-row"><span>GEN AI Update Score</span><b>${intern.genAiScore!==null?intern.genAiScore+'%':'-'}</b></div>
     </div>
     <div class="modal-section"><h4>OJT Activity Status</h4>
       ${OJT_ACTIVITIES.map((a,i)=>{
@@ -2623,9 +2724,9 @@ function openScoreBreakdown(idx){
   const rows = [
     {label:"OJT Completion", raw: c.ojtPct+"%", used: c.ojtPct, included:true},
     {label:"Individual Stint Task Completion", raw: c.stintPct+"%", used: c.stintPct, included:true},
-    {label:"MARC Assessment Score", raw: c.marcScore!==null ? c.marcScore+"%" : "Not yet entered", used: c.marcScore, included: c.marcScore!==null},
-    {label:"GEN AI Update Score", raw: c.genAiScore!==null ? c.genAiScore+"%" : "Not yet entered", used: c.genAiScore, included: c.genAiScore!==null},
-    {label:"Buddy's Rating of Intern", raw: c.buddyRatingRaw!==null ? c.buddyRatingRaw.toFixed(1)+"/5 → "+c.buddyRatingPct+"%" : "Not yet rated", used: c.buddyRatingPct, included: c.buddyRatingPct!==null}
+    {label:"MARC Assessment Score", raw: c.marcScore!==null ? c.marcScore+"%" : "-", used: c.marcScore, included: c.marcScore!==null},
+    {label:"GEN AI Update Score", raw: c.genAiScore!==null ? c.genAiScore+"%" : "-", used: c.genAiScore, included: c.genAiScore!==null},
+    {label:"Buddy's Rating of Intern", raw: c.buddyRatingRaw!==null ? c.buddyRatingRaw.toFixed(1)+"/5 → "+c.buddyRatingPct+"%" : "-", used: c.buddyRatingPct, included: c.buddyRatingPct!==null}
   ];
   const includedCount = rows.filter(r=>r.included).length;
 
@@ -2913,13 +3014,13 @@ function computeClosingReportData(batchId){
   const avgStint = list.length ? Math.round(list.reduce((a,i)=>a+stintCompletionPct(i),0)/list.length) : 0;
   const rtlDone = list.filter(i=>i.rtl==='Completed').length;
   const fbRtlScores = list.filter(i=>i.fbRtl.submitted).flatMap(i=>Object.values(i.fbRtl.qual).filter(v=>v!==null));
-  const avgFbRtl = fbRtlScores.length ? (fbRtlScores.reduce((a,c)=>a+c,0)/fbRtlScores.length).toFixed(1) : "—";
-  const fbBuddyScores = list.filter(i=>i.fbBuddy.submitted).flatMap(i=>[...Object.values(i.fbBuddy.qual),...Object.values(i.fbBuddy.quant)].filter(v=>v!==null));
-  const avgFbBuddy = fbBuddyScores.length ? (fbBuddyScores.reduce((a,c)=>a+c,0)/fbBuddyScores.length).toFixed(1) : "—";
+  const avgFbRtl = fbRtlScores.length ? (fbRtlScores.reduce((a,c)=>a+c,0)/fbRtlScores.length).toFixed(1) : "-";
+  const fb2Scores = list.map(fb2InternScore).filter(Boolean).map(r=>r.total);
+  const avgFbBuddy = fb2Scores.length ? Math.round(fb2Scores.reduce((a,c)=>a+c,0)/fb2Scores.length*10)/10 : "-";
   const buddyRatingScores = list.map(i=>buddyFbAvg(i)).filter(v=>v!==null);
-  const avgBuddyRating = buddyRatingScores.length ? (buddyRatingScores.reduce((a,c)=>a+c,0)/buddyRatingScores.length).toFixed(1) : "—";
+  const avgBuddyRating = buddyRatingScores.length ? (buddyRatingScores.reduce((a,c)=>a+c,0)/buddyRatingScores.length).toFixed(1) : "-";
   const atRisk = list.filter(i=>i.status==='delayed'||i.status==='failed');
-  const avgOverall = (()=>{ const v = list.map(i=>overallBlendedScore(i)).filter(x=>x!==null); return v.length ? Math.round(v.reduce((a,c)=>a+c,0)/v.length) : "—"; })();
+  const avgOverall = (()=>{ const v = list.map(i=>overallBlendedScore(i)).filter(x=>x!==null); return v.length ? Math.round(v.reduce((a,c)=>a+c,0)/v.length) : "-"; })();
 
   const internRows = list.map(i=>{
     const ojtDone = ojtActivitiesDoneCount(i);
@@ -2931,8 +3032,8 @@ function computeClosingReportData(batchId){
       : (ojtDone>=4) ? 'Extend' : 'Not Certified';
     return {name:i.name, empId:i.empId, subFunction:i.subFunction, region:i.region||'—', depotName:i.depotName||'—',
       buddy: buddy?buddy.name:'—', ojtDone, totalOjt, stintDone, totalStint:stintTotal,
-      marcScore: i.marcScore!==null?i.marcScore:'—', genAiScore: i.genAiScore!==null?i.genAiScore:'—',
-      overall: overall!==null?overall+'%':'—', status:STATUS_LABEL[i.status]||i.status, recommendation:rec,
+      marcScore: i.marcScore!==null?i.marcScore:'-', genAiScore: i.genAiScore!==null?i.genAiScore:'-',
+      overall: overall!==null?overall+'%':'-', status:STATUS_LABEL[i.status]||i.status, recommendation:rec,
       highlights: i.stintHighlights||''};
   });
 
@@ -2958,7 +3059,7 @@ document.getElementById('generate-report-btn').addEventListener('click', ()=>{
     </div>
     <div class="grid cols-4" style="margin-top:14px;">
       <div class="stat"><div class="num">${d.avgFbRtl}</div><div class="lbl">Avg RTL Induction Feedback (/5)</div></div>
-      <div class="stat"><div class="num">${d.avgFbBuddy}</div><div class="lbl">Avg Buddy Feedback (/5)</div></div>
+      <div class="stat"><div class="num">${d.avgFbBuddy}</div><div class="lbl">Avg Buddy Effectiveness Score (/100)</div></div>
       <div class="stat"><div class="num">${d.avgBuddyRating}</div><div class="lbl">Avg Buddy Rating of Interns (/5)</div></div>
       <div class="stat" style="border-color:var(--gold);"><div class="num" style="color:var(--gold);">${d.avgOverall!=='—'?d.avgOverall+'%':'—'}</div><div class="lbl">Avg Overall Blended Score</div></div>
     </div>
@@ -2994,7 +3095,7 @@ document.getElementById('download-report-btn').addEventListener('click', async (
     ["Avg Stint Task Completion", d.avgStint + "%"],
     ["Classroom Training Done", d.rtlDone + " / " + d.list.length],
     ["Avg RTL Induction Feedback (/5)", d.avgFbRtl],
-    ["Avg Buddy Feedback (/5)", d.avgFbBuddy],
+    ["Avg Buddy Effectiveness Score (/100)", d.avgFbBuddy],
     ["Avg Buddy Rating of Interns (/5)", d.avgBuddyRating],
     ["Avg Overall Blended Score (%)", d.avgOverall!=='—'?d.avgOverall+'%':'—']
   ];
@@ -3141,9 +3242,9 @@ function renderHeadView(zoneFilter){
       el.addEventListener('click', ()=>{
         const b = buddies[parseInt(el.dataset.buddyIdx)];
         const mine = interns.filter(x=>x.buddyEmpId===b.empId);
-        const avgCompletion = mine.length ? Math.round(mine.reduce((a,x)=>a+x.completion,0)/mine.length) : 0;
+        const avgCompletion = mine.length ? Math.round(mine.reduce((a,x)=>a+internCompletion(x),0)/mine.length) : 0;
         const bfAvg2 = mine.map(x=>buddyFbAvg(x)).filter(v=>v!==null);
-        const avgGiven = bfAvg2.length ? (bfAvg2.reduce((a,c)=>a+c,0)/bfAvg2.length).toFixed(1)+'/5' : 'Pending';
+        const avgGiven = bfAvg2.length ? (bfAvg2.reduce((a,c)=>a+c,0)/bfAvg2.length).toFixed(1)+'/5' : '-';
         showToast(`${b.name}: ${mine.length} intern(s) · ${avgCompletion}% avg completion · ${avgGiven} avg rating given`);
       });
     });
@@ -3200,15 +3301,53 @@ function renderBuddyPerfTable(tableBodyId, scopeInterns, regionValue){
   const filtered = regionValue ? scopeInterns.filter(i=>i.region===regionValue) : scopeInterns;
   const buddyEmpIdsInScope = new Set(filtered.map(i=>i.buddyEmpId).filter(Boolean));
   const activeBuddies = buddies.filter(bd=>buddyEmpIdsInScope.has(bd.empId));
+  const rtl = isRtlUser();
+  const r1 = v => v==null ? '-' : (Math.round(v*10)/10);
   document.getElementById(tableBodyId).innerHTML = activeBuddies.map(bd=>{
     const mine = filtered.filter(i=>i.buddyEmpId===bd.empId);
-    const avgCompletion = Math.round(mine.reduce((a,i)=>a+i.completion,0)/mine.length);
-    const receivedScores = mine.filter(i=>i.fbBuddy.submitted).flatMap(i=>[...Object.values(i.fbBuddy.qual),...Object.values(i.fbBuddy.quant)].filter(v=>v!==null));
-    const avgReceived = receivedScores.length ? (receivedScores.reduce((a,c)=>a+c,0)/receivedScores.length).toFixed(1)+'/5' : 'Pending';
+    const avgCompletion = Math.round(mine.reduce((a,i)=>a+internCompletion(i),0)/mine.length);
+    const eff = buddyEffectiveness(mine);
+    const lags = []; let completedTasks = 0, verifiedTasks = 0;
+    mine.forEach(i=>Object.values(i.stint||{}).forEach(st=>{
+      if(st && st.status==='Completed'){
+        completedTasks++;
+        if(st.verification==='Verified'){ verifiedTasks++; if(st.completedOn && st.verifiedOn) lags.push(Math.max(0, daysBetween(st.completedOn, st.verifiedOn))); }
+      }
+    }));
+    const lag = lags.length ? r1(lags.reduce((a,b)=>a+b,0)/lags.length) : '-';
+    const agg = aggregateFieldStats(mine);
     const givenScores = mine.map(i=>buddyFbAvg(i)).filter(v=>v!==null);
-    const avgGiven = givenScores.length ? (givenScores.reduce((a,c)=>a+c,0)/givenScores.length).toFixed(1)+'/5' : 'Pending';
-    return `<tr><td>${bd.name}</td><td>${bd.region}</td><td>${mine.length}</td><td>${avgCompletion}%</td><td>${avgReceived}</td><td>${avgGiven}</td></tr>`;
-  }).join('') || `<tr><td colspan="6" class="empty">No buddies currently guiding an intern${regionValue?' in '+regionValue:''}.</td></tr>`;
+    const avgGiven = givenScores.length ? (givenScores.reduce((a,c)=>a+c,0)/givenScores.length).toFixed(1)+'/5' : '-';
+    const effCell = eff ? `<b>${Math.round(eff.score)}</b> <span class="swatch ${fb2BandClass(eff.band)}">${eff.band}</span>` : '-';
+    let breakdown = '';
+    if(rtl){
+      breakdown = eff ? `<div style="font-size:11.5px;line-height:1.55;min-width:260px;">${FB2_DIMS.map(d=>`${d.label} ${r1(eff.dims[d.key])}/${d.weight}`).join(' · ')}<br>${eff.n} response${eff.n===1?'':'s'} · conduct flags: ${eff.conductFlags} · would want again: ${eff.validity.Yes} yes / ${eff.validity['Not sure']} not sure / ${eff.validity.No} no</div>` : '-';
+    }
+    return `<tr><td>${escHtml(bd.name)}</td><td>${escHtml(bd.region)}</td><td>${mine.length}</td><td>${avgCompletion}%</td><td>${effCell}</td><td>${lag}</td><td>${completedTasks ? verifiedTasks+'/'+completedTasks : '-'}</td><td>${agg.avgDays!==null?agg.avgDays:'-'}</td><td>${agg.converted}</td><td>${avgGiven}</td>${rtl?`<td>${breakdown}</td>`:''}</tr>`;
+  }).join('') || `<tr><td colspan="${rtl?11:10}" class="empty">No buddies currently guiding an intern${regionValue?' in '+regionValue:''}.</td></tr>`;
+}
+
+/* ================= SCORING GUIDE (RTL only) ================= */
+function renderScoringGuide(){
+  const el = document.getElementById('scoring-guide-body'); if(!el || !isRtlUser()) return;
+  const T = FIRST_CONVERSION_TARGET_DAYS;
+  const dimRows = FB2_DIMS.map(d=>`<tr><td>${d.label}</td><td>${d.weight}</td><td>${FB2_QUESTIONS.filter(q=>q.dim===d.key).map(q=>q.id).join(', ')}</td></tr>`).join('');
+  const qRows = FB2_QUESTIONS.map(q=>`<tr><td>${q.id}</td><td>${escHtml(q.text)}</td><td style="font-size:12px;">${q.options.map(o=>`${escHtml(o.label)} = ${o.pts==null?'not counted':o.pts}`).join(' &nbsp;·&nbsp; ')}</td></tr>`).join('');
+  el.innerHTML = `
+    <h3 style="margin-top:0;">Scoring Guide <span class="helptext" style="display:inline;">(visible to RTL only)</span></h3>
+    <h4>Buddy effectiveness — from the intern's Buddy feedback</h4>
+    <p class="helptext">Each answer is worth a fixed number of points (0–5). For each dimension, the average of its counted answers is divided by 5 and multiplied by the dimension's weight; the six results add up to a score out of 100. A Buddy's score is the average of the scores from their interns who have submitted. Answers marked "not counted" are left out of that average.</p>
+    <div class="card" style="padding:0;margin-bottom:12px;overflow:auto;"><table><thead><tr><th>Dimension</th><th>Weight</th><th>Questions</th></tr></thead><tbody>${dimRows}</tbody></table></div>
+    <div class="card" style="padding:0;margin-bottom:12px;overflow:auto;"><table><thead><tr><th>#</th><th>Question</th><th>Answer = points</th></tr></thead><tbody>${qRows}</tbody></table></div>
+    <p class="helptext"><b>Bands:</b> 85 and above — Strong · 70 to 84 — Effective · 55 to 69 — Needs support · below 55 — Review. GM and TCH see only the total score and band; interns and Buddies see none of this.</p>
+    <p class="helptext"><b>Not scored:</b> the conduct question (any "No" is flagged to RTL) and the "would you want this Buddy again" question. Both are shown in the Breakdown column and in the intern's detail view.</p>
+    <p class="helptext"><b>Small numbers:</b> a Buddy has only a few interns, so treat the score as indicative until there are about three responses, and compare it with the results columns beside it. Feedback submitted on the earlier nine questions is kept and shown as "old format" in the intern's detail view; it is not part of this score.</p>
+    <h4 style="margin-top:22px;">Overall Score (per intern)</h4>
+    <p class="helptext">The average of whichever of these exist: OJT line-item completion %, individual task completion %, MARC Assessment score, GEN AI Update score, and the Buddy's rating of the intern (average out of 5, shown as a percentage). Anything not yet available is left out, not counted as zero. Click an Overall Score to see the working.</p>
+    <h4 style="margin-top:22px;">Field results</h4>
+    <p class="helptext">Days to first task = days from the batch's OJT Start Date to the day the intern first saved a task as Completed (target: ${T} days). Days to first conversion = the same, for tasks flagged as conversions. Mapped dealers are the saved mapped-dealer entries and visited is the number the intern types; both count as reported. Converted dealers, billing, products, meets and KC / AMP / CKC conversions count only once the Buddy has verified the task. Avg days to verify = days from the intern completing a task to the Buddy verifying it.</p>
+    <h4 style="margin-top:22px;">Task rules</h4>
+    <p class="helptext">An OJT activity can be marked Completed only when at least 70% of its line items are done; an overdue activity needs a remark before it can be updated (RTL can reopen it). A Buddy can verify an Individual Task only once it is Completed and, for tasks with a details form, has at least one entry.</p>`;
 }
 
 /* ================= STINT TASK TEMPLATES (RTL-defined) ================= */
