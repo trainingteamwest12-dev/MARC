@@ -423,6 +423,7 @@
         <button class="rtl-tab" data-sub="rtl-interns">Interns</button>
         <button class="rtl-tab" data-sub="rtl-stint-templates">Stint Tasks</button>
         <button class="rtl-tab" data-sub="rtl-report">Closing Report</button>
+        <button class="rtl-tab" data-sub="rtl-buddy-report">Buddy Report</button>
         <button class="rtl-tab" data-sub="rtl-scoring">Scoring Guide</button>
         <button class="rtl-tab" data-sub="rtl-activity">Activity Log</button>
       </div>
@@ -547,6 +548,23 @@
             <button class="btn" id="save-stint-template-btn">Save Template</button>
           </div>
         </div>
+      </div>
+
+      <div class="subview" id="rtl-buddy-report">
+        <div class="card">
+          <h3 style="margin-top:0;">Buddy Effectiveness Report <span class="helptext" style="display:inline;">(Buddies who have interns assigned — ordered most effective first)</span></h3>
+          <div class="rowflex" style="align-items:flex-end;">
+            <div style="min-width:200px;"><label style="margin-top:0;">Region</label><select id="br-region"></select></div>
+            <div style="min-width:240px;"><label style="margin-top:0;">Batch</label><select id="br-batch"></select></div>
+            <button class="btn ghost small" id="br-download">Download Report (Excel)</button>
+          </div>
+        </div>
+        <div id="br-summary" style="margin-top:14px;"></div>
+        <div class="card" style="padding:0;margin-top:14px;overflow:auto;">
+          <table><thead><tr><th>#</th><th>Buddy</th><th>Region</th><th>No. of Interns</th><th>Effectiveness Score</th><th>Recommendation</th><th>Reason</th><th>Avg Intern Completion</th><th>Avg Days to Verify</th><th>Tasks Verified</th><th>Avg Days to 1st Task</th><th>Verified Conversions</th><th>Avg Rating Given</th><th>Breakdown</th></tr></thead>
+          <tbody id="br-table"></tbody></table>
+        </div>
+        <p class="helptext" id="br-rules" style="margin-top:10px;"></p>
       </div>
 
       <div class="subview" id="rtl-scoring">
@@ -2489,6 +2507,7 @@ document.querySelectorAll('.rtl-tab').forEach(tab=>{
     document.getElementById(tab.dataset.sub).classList.add('active');
     if(tab.dataset.sub === 'rtl-activity') loadActivityLog();
     if(tab.dataset.sub === 'rtl-scoring') renderScoringGuide();
+    if(tab.dataset.sub === 'rtl-buddy-report') renderBuddyReport();
   });
 });
 
@@ -3327,6 +3346,141 @@ function renderBuddyPerfTable(tableBodyId, scopeInterns, regionValue){
   }).join('') || `<tr><td colspan="${rtl?11:10}" class="empty">No buddies currently guiding an intern${regionValue?' in '+regionValue:''}.</td></tr>`;
 }
 
+/* ================= BUDDY EFFECTIVENESS REPORT (RTL only) ================= */
+/* Recommendation rules. Change a number here to change how Buddies are classified. */
+const BUDDY_RULES = { mostEffective: 85, needsReview: 70, doNotAssign: 55, conductDoNotAssign: 2, minResponses: 3 };
+const BUDDY_CLASS_ORDER = { most:0, effective:1, review:2, dont:3, await:4 };
+
+function classifyBuddy(eff){
+  const R = BUDDY_RULES;
+  if(!eff) return {key:'await', label:'Awaiting feedback', cls:'s-pending', reason:'No intern has submitted Buddy feedback yet', provisional:false};
+  const s = Math.round(eff.score);
+  let o;
+  if(s < R.doNotAssign) o = {key:'dont', label:'Do not assign', cls:'s-delayed', reason:`Score ${s} is below ${R.doNotAssign}`};
+  else if(eff.conductFlags >= R.conductDoNotAssign) o = {key:'dont', label:'Do not assign', cls:'s-delayed', reason:`${eff.conductFlags} interns flagged conduct (score ${s})`};
+  else if(s < R.needsReview) o = {key:'review', label:'Needs review', cls:'s-pending', reason:`Score ${s} is below ${R.needsReview}`};
+  else if(eff.conductFlags >= 1) o = {key:'review', label:'Needs review', cls:'s-pending', reason:`${eff.conductFlags} intern flagged conduct (score ${s})`};
+  else if(eff.validity.No * 2 >= eff.n) o = {key:'review', label:'Needs review', cls:'s-pending', reason:`${eff.validity.No} of ${eff.n} interns would not want this Buddy again (score ${s})`};
+  else if(s >= R.mostEffective) o = {key:'most', label:'Most effective', cls:'s-completed', reason:`Score ${s}, no conduct flags`};
+  else o = {key:'effective', label:'Effective', cls:'s-progress', reason:`Score ${s}`};
+  o.provisional = eff.n < R.minResponses;
+  if(o.provisional) o.reason += ` — based on ${eff.n} response${eff.n===1?'':'s'}`;
+  return o;
+}
+function buddyMetrics(mine){
+  const r1 = v => Math.round(v*10)/10;
+  const lags = []; let completedTasks = 0, verifiedTasks = 0;
+  mine.forEach(i=>Object.values(i.stint||{}).forEach(st=>{
+    if(st && st.status==='Completed'){
+      completedTasks++;
+      if(st.verification==='Verified'){ verifiedTasks++; if(st.completedOn && st.verifiedOn) lags.push(Math.max(0, daysBetween(st.completedOn, st.verifiedOn))); }
+    }
+  }));
+  const agg = aggregateFieldStats(mine);
+  const given = mine.map(i=>buddyFbAvg(i)).filter(v=>v!==null);
+  return {
+    avgCompletion: Math.round(mine.reduce((a,i)=>a+internCompletion(i),0)/mine.length),
+    lag: lags.length ? r1(lags.reduce((a,b)=>a+b,0)/lags.length) : null,
+    completedTasks, verifiedTasks, avgFirstDays: agg.avgDays, converted: agg.converted,
+    avgGiven: given.length ? given.reduce((a,c)=>a+c,0)/given.length : null
+  };
+}
+function buddyReportRows(region, batchSel){
+  let list = interns.slice();
+  if(region) list = list.filter(i=>i.region===region);
+  if(batchSel === '__open') list = list.filter(i=>!isBatchClosed(i.batchId));
+  else if(batchSel) list = list.filter(i=>i.batchId===batchSel);
+  const ids = new Set(list.map(i=>i.buddyEmpId).filter(Boolean));
+  const rows = buddies.filter(b=>ids.has(b.empId)).map(bd=>{
+    const mine = list.filter(i=>i.buddyEmpId===bd.empId);
+    const eff = buddyEffectiveness(mine);
+    return {bd, mine, eff, cls: classifyBuddy(eff), m: buddyMetrics(mine), batchIds: [...new Set(mine.map(i=>i.batchId))]};
+  });
+  rows.sort((a,b)=> (BUDDY_CLASS_ORDER[a.cls.key]-BUDDY_CLASS_ORDER[b.cls.key]) || ((b.eff?b.eff.score:-1)-(a.eff?a.eff.score:-1)) || ((b.eff?b.eff.n:0)-(a.eff?a.eff.n:0)) || a.bd.name.localeCompare(b.bd.name));
+  rows.forEach((r,i)=>{ r.pos = i+1; });
+  return rows;
+}
+function buddyReportFilters(){
+  const regSel = document.getElementById('br-region'), batSel = document.getElementById('br-batch');
+  const prevReg = regSel.value, prevBat = batSel.value;
+  regSel.innerHTML = `<option value="">All regions</option>` + ZONE_NAMES.map(z=>`<optgroup label="${z}">${ZONES[z].map(st=>`<option value="${st}">${st}</option>`).join('')}</optgroup>`).join('');
+  batSel.innerHTML = `<option value="">All batches</option><option value="__open">Open batches only</option>` + batches.map(b=>`<option value="${escHtml(b.id)}">${escHtml(b.name)}${b.status==='Closed'?' (Closed)':''}</option>`).join('');
+  regSel.value = prevReg; batSel.value = prevBat;
+  return {region: regSel.value, batch: batSel.value};
+}
+function renderBuddyReport(){
+  if(!isRtlUser() || !document.getElementById('br-table')) return;
+  const {region, batch} = buddyReportFilters();
+  const rows = buddyReportRows(region, batch);
+  const r1 = v => v==null ? '-' : (Math.round(v*10)/10);
+  const R = BUDDY_RULES;
+  const names = key => rows.filter(r=>r.cls.key===key).map(r=>`${escHtml(r.bd.name)}${r.eff?` (${Math.round(r.eff.score)})`:''}${r.cls.provisional?'*':''}`);
+  const topRow = rows.find(r=>r.cls.key==='most') || rows.find(r=>r.cls.key==='effective');
+  const card = (title, big, list, color) => `<div class="card" style="margin:0;border-top:3px solid ${color};"><div class="lbl" style="font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-soft);font-weight:700;">${title}</div><div style="font-family:'Cambria',serif;font-size:22px;font-weight:700;margin:6px 0;">${big}</div><div class="helptext" style="margin:0;">${list.length ? list.join(', ') : '-'}</div></div>`;
+  document.getElementById('br-summary').innerHTML = `<div class="grid cols-4">
+      ${card('Most effective', topRow ? escHtml(topRow.bd.name) + ' — ' + Math.round(topRow.eff.score) : '-', names('most'), '#2F7D55')}
+      ${card('Needs review', names('review').length, names('review'), '#C0913F')}
+      ${card('Cannot be assigned', names('dont').length, names('dont'), '#B24A3C')}
+      ${card('Buddies in this report', rows.length, [`${names('effective').length} effective`, `${names('await').length} awaiting feedback`], '#1D3157')}
+    </div>`;
+  document.getElementById('br-table').innerHTML = rows.map(r=>{
+    const e = r.eff, m = r.m;
+    const breakdown = e ? `<div style="font-size:11.5px;line-height:1.55;min-width:260px;">${FB2_DIMS.map(d=>`${d.label} ${r1(e.dims[d.key])}/${d.weight}`).join(' · ')}<br>${e.n} response${e.n===1?'':'s'} · conduct flags: ${e.conductFlags} · would want again: ${e.validity.Yes} yes / ${e.validity['Not sure']} not sure / ${e.validity.No} no</div>` : '-';
+    return `<tr><td>${r.pos}</td><td><b>${escHtml(r.bd.name)}</b>${r.bd.status==='Inactive'?' <span class="helptext">(inactive in pool)</span>':''}<div class="helptext" style="margin:0;">${escHtml(r.bd.empId)}</div></td><td>${escHtml(r.bd.region)}</td><td>${r.mine.length}</td>
+      <td>${e ? `<b>${Math.round(e.score)}</b> <span class="helptext">${e.band}</span>` : '-'}</td>
+      <td><span class="swatch ${r.cls.cls}">${r.cls.label}</span>${r.cls.provisional?' <span class="helptext">(provisional)</span>':''}</td>
+      <td style="font-size:12px;color:var(--ink-soft);min-width:200px;">${escHtml(r.cls.reason)}</td>
+      <td>${m.avgCompletion}%</td><td>${r1(m.lag)}</td><td>${m.completedTasks ? m.verifiedTasks+'/'+m.completedTasks : '-'}</td><td>${r1(m.avgFirstDays)}</td><td>${m.converted}</td><td>${m.avgGiven==null?'-':m.avgGiven.toFixed(1)+'/5'}</td><td>${breakdown}</td></tr>`;
+  }).join('') || `<tr><td colspan="14" class="empty">No Buddies with interns assigned${region||batch?' for this selection':''}.</td></tr>`;
+  document.getElementById('br-rules').innerHTML = `<b>How Buddies are classified:</b> Most effective — score ${R.mostEffective}+ with no conduct flags · Needs review — score ${R.doNotAssign}–${R.needsReview-1}, or a conduct flag, or half or more of their interns would not want them again · Cannot be assigned — score below ${R.doNotAssign}, or ${R.conductDoNotAssign}+ conduct flags · * and "provisional" mean fewer than ${R.minResponses} responses, so treat the call with care. Only Buddies who have interns assigned (in the chosen region and batch) are listed.`;
+}
+document.getElementById('br-region').addEventListener('change', renderBuddyReport);
+document.getElementById('br-batch').addEventListener('change', renderBuddyReport);
+document.getElementById('br-download').addEventListener('click', ()=>{
+  if(!isRtlUser()) return;
+  const {region, batch} = buddyReportFilters();
+  const rows = buddyReportRows(region, batch);
+  if(!rows.length){ showToast('Nothing to download for this selection'); return; }
+  const dash = v => v==null ? '-' : v;
+  const R = BUDDY_RULES;
+  const data = rows.map(r=>{
+    const e = r.eff, m = r.m;
+    const row = {
+      "#": r.pos, "Buddy": r.bd.name, "Employee ID": r.bd.empId, "Region": r.bd.region, "Pool Status": r.bd.status,
+      "No. of Interns": r.mine.length, "Interns": r.mine.map(i=>i.name).join(', '),
+      "Batch(es)": r.batchIds.map(id=>{ const b = batches.find(x=>x.id===id); return b ? b.name : id; }).join(', '),
+      "Effectiveness Score (/100)": e ? Math.round(e.score) : '-', "Band": e ? e.band : '-',
+      "Recommendation": r.cls.label + (r.cls.provisional ? ' (provisional)' : ''), "Reason": r.cls.reason,
+      "Responses": e ? e.n : 0
+    };
+    FB2_DIMS.forEach(d=>{ row[`${d.label} (/${d.weight})`] = e && e.dims[d.key]!=null ? Math.round(e.dims[d.key]*10)/10 : '-'; });
+    row["Conduct Flags"] = e ? e.conductFlags : '-';
+    row["Would Want Again (Yes / Not sure / No)"] = e ? `${e.validity.Yes} / ${e.validity['Not sure']} / ${e.validity.No}` : '-';
+    row["Avg Intern Completion %"] = m.avgCompletion; row["Avg Days to Verify"] = dash(m.lag);
+    row["Tasks Verified"] = m.completedTasks ? `${m.verifiedTasks}/${m.completedTasks}` : '-';
+    row["Avg Days to 1st Task"] = dash(m.avgFirstDays); row["Verified Conversions"] = m.converted;
+    row["Avg Rating Given (/5)"] = m.avgGiven==null ? '-' : Math.round(m.avgGiven*10)/10;
+    return row;
+  });
+  const wsBuddies = XLSX.utils.json_to_sheet(data);
+  wsBuddies['!cols'] = Array(Object.keys(data[0]).length).fill({wch:22});
+  const rules = [
+    {"Recommendation":"Most effective","Rule":`Score ${R.mostEffective} or more, with no conduct flags`},
+    {"Recommendation":"Effective","Rule":`Score ${R.needsReview}–${R.mostEffective-1}, with no conduct flags`},
+    {"Recommendation":"Needs review","Rule":`Score ${R.doNotAssign}–${R.needsReview-1}; or one conduct flag; or half or more of interns would not want the Buddy again`},
+    {"Recommendation":"Do not assign","Rule":`Score below ${R.doNotAssign}; or ${R.conductDoNotAssign} or more conduct flags`},
+    {"Recommendation":"Awaiting feedback","Rule":"No intern has submitted Buddy feedback yet"},
+    {"Recommendation":"Provisional","Rule":`Fewer than ${R.minResponses} responses — treat the recommendation with care`},
+    {"Recommendation":"Scope","Rule":"Only Buddies with interns assigned (in the chosen region and batch) are listed. Order: most effective first, then by score."}
+  ];
+  const wsRules = XLSX.utils.json_to_sheet(rules); wsRules['!cols'] = [{wch:20},{wch:110}];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, wsBuddies, "Buddy Effectiveness");
+  XLSX.utils.book_append_sheet(wb, wsRules, "How it is decided");
+  XLSX.writeFile(wb, "MARC_Buddy_Effectiveness_Report.xlsx");
+  showToast("Buddy report downloaded");
+});
+
 /* ================= SCORING GUIDE (RTL only) ================= */
 function renderScoringGuide(){
   const el = document.getElementById('scoring-guide-body'); if(!el || !isRtlUser()) return;
@@ -3342,6 +3496,8 @@ function renderScoringGuide(){
     <p class="helptext"><b>Bands:</b> 85 and above — Strong · 70 to 84 — Effective · 55 to 69 — Needs support · below 55 — Review. GM and TCH see only the total score and band; interns and Buddies see none of this.</p>
     <p class="helptext"><b>Not scored:</b> the conduct question (any "No" is flagged to RTL) and the "would you want this Buddy again" question. Both are shown in the Breakdown column and in the intern's detail view.</p>
     <p class="helptext"><b>Small numbers:</b> a Buddy has only a few interns, so treat the score as indicative until there are about three responses, and compare it with the results columns beside it. Feedback submitted on the earlier nine questions is kept and shown as "old format" in the intern's detail view; it is not part of this score.</p>
+    <h4 style="margin-top:22px;">Buddy Report — recommendations</h4>
+    <p class="helptext"><b>Most effective:</b> score ${BUDDY_RULES.mostEffective}+ and no conduct flags. <b>Effective:</b> ${BUDDY_RULES.needsReview}–${BUDDY_RULES.mostEffective-1}. <b>Needs review:</b> ${BUDDY_RULES.doNotAssign}–${BUDDY_RULES.needsReview-1}, or a conduct flag, or half or more of their interns would not want them again. <b>Cannot be assigned:</b> below ${BUDDY_RULES.doNotAssign}, or ${BUDDY_RULES.conductDoNotAssign}+ conduct flags. With fewer than ${BUDDY_RULES.minResponses} responses a recommendation is marked provisional. The report lists only Buddies who have interns assigned, ordered most effective first. The thresholds are set in one place in the code and can be changed.</p>
     <h4 style="margin-top:22px;">Overall Score (per intern)</h4>
     <p class="helptext">The average of whichever of these exist: OJT line-item completion %, individual task completion %, MARC Assessment score, GEN AI Update score, and the Buddy's rating of the intern (average out of 5, shown as a percentage). Anything not yet available is left out, not counted as zero. Click an Overall Score to see the working.</p>
     <h4 style="margin-top:22px;">Field results</h4>
